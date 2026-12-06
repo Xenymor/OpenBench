@@ -80,6 +80,67 @@
             <input name="anchor_bench" placeholder="Bench (autofill)" style="flex: 1 1 120px;">
             <button class="anchorbutton btn-yellow" type="submit">Change Anchor</button>
         </form>
+
+        <details class="mt-2">
+            <summary>Edit Ladder</summary>
+
+            <form method="POST" action="/ladder/{{ ladder.id }}/edit/" class="mt-2"
+                  onsubmit="return this.keep_points.checked || confirm('Save the Ladder and discard all of its points? Their Tests stay.');">
+                {% csrf_token %}
+                <div class="form w-100">
+                    <div class="col">
+                        <div class="row"><label for="edit_name"> Name </label> <input id="edit_name" name="name" value="{{ ladder.name }}"></div>
+                        <div class="row">
+                            <label for="edit_engine"> Engine </label>
+                            <select id="edit_engine" name="engine">
+                                {% for name in engine_names %}
+                                    <option value="{{ name }}" {% if name == ladder.engine %}selected{% endif %}>{{ name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                        <div class="row"><label for="edit_repo"> Source </label> <input id="edit_repo" name="repo" value="{{ ladder.repo }}"></div>
+                        <div class="row"><label for="edit_branch"> Branch </label> <input id="edit_branch" name="branch" value="{{ ladder.branch }}"></div>
+                        <div class="row"><label for="edit_anchor"> Anchor </label> <input id="edit_anchor" name="anchor" value="{{ ladder.anchor_sha }}" placeholder="The current anchor, or a branch, tag or sha"></div>
+                        <div class="row"><label for="edit_anchor_bench"> Anchor Bench </label> <input id="edit_anchor_bench" name="anchor_bench" placeholder="Kept for the same anchor, else autofill"></div>
+                        <div class="row">
+                            <label for="edit_keep_points"> Keep old points </label>
+                            <input id="edit_keep_points" name="keep_points" type="checkbox" style="flex: 0 0 auto; width: auto;">
+                        </div>
+                    </div>
+                    <div class="col">
+                        <div class="row"><label for="edit_games"> Games </label> <input id="edit_games" name="games" value="{{ ladder.settings.games }}"></div>
+                        <div class="row"><label for="edit_time_control"> Time </label> <input id="edit_time_control" name="time_control" value="{{ ladder.settings.time_control }}" placeholder="From the default preset"></div>
+                        <div class="row"><label for="edit_options"> Options </label> <input id="edit_options" name="options" value="{{ ladder.settings.options }}" placeholder="From the default preset"></div>
+                        <div class="row">
+                            <label for="edit_book_name"> Book </label>
+                            <select id="edit_book_name" name="book_name">
+                                <option value="">From the default preset</option>
+                                {% for book in books %}<option value="{{ book.name }}" {% if book.name == ladder.settings.book_name %}selected{% endif %}>{{ book.name }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="row">
+                            <label for="edit_network"> Network </label>
+                            <select id="edit_network" name="network">
+                                <option value="">None</option>
+                                {% for network in networks %}<option value="{{ network.sha256 }}" {% if network.sha256 == ladder.settings.network %}selected{% endif %}>{{ network.engine }}: {{ network.name }}</option>{% endfor %}
+                            </select>
+                        </div>
+                        <div class="row"><label for="edit_priority"> Priority </label> <input id="edit_priority" name="priority" value="{{ ladder.settings.priority }}" placeholder="From the default preset"></div>
+                        <div class="row"><label for="edit_throughput"> Throughput </label> <input id="edit_throughput" name="throughput" value="{{ ladder.settings.throughput }}" placeholder="From the default preset"></div>
+                        <div class="row"><label for="edit_poll_hours"> Poll Hours </label> <input id="edit_poll_hours" name="poll_hours" value="{{ ladder.poll_hours }}"></div>
+                        <div class="row">
+                            <label for="edit_notify"> Discord </label>
+                            <select id="edit_notify" name="notify">
+                                <option value="all" {% if ladder.settings.notify == 'all' or not ladder.settings.notify %}selected{% endif %}>Every result</option>
+                                <option value="attention" {% if ladder.settings.notify == 'attention' %}selected{% endif %}>Only problems</option>
+                                <option value="off" {% if ladder.settings.notify == 'off' %}selected{% endif %}>Off</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+                <input type="submit" class="anchorbutton btn-yellow w-100" value="Save Ladder">
+            </form>
+        </details>
     {% endif %}
 
     <div id="ladder-chart" class="w-100 mt-3"></div>

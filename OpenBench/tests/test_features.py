@@ -1042,6 +1042,56 @@ class FollowUpTests(TestCase):
         self.assertEqual(ladder.set_anchor(created, ''), ['Give the sha, branch or tag of the new anchor'])
         self.assertEqual(ladder.set_anchor(created, 'x', 'abc'), ['The anchor Bench must be a positive number, or empty to autofill it'])
 
+    def test_ladder_edit_discards_or_keeps_points(self):
+
+        fake = FakeGithub(heads={ 'main' : TW.fake_sha('head') }); fake.install(self)
+        created, errors = ladder.create_ladder(self.user, { 'name' : 'Main', 'engine' : 'Fispur', 'games' : '100' })
+        fake.heads['main'] = TW.fake_sha('newer')
+        first = ladder.measure(created)
+
+        # The page offers the form, filled in with the current fields
+        self.client.force_login(self.user)
+        page = self.client.get('/ladder/%d/' % (created.id))
+        self.assertContains(page, 'Keep old points')
+        self.assertContains(page, 'value="%s"' % (TW.fake_sha('head')))
+
+        fields = { 'name' : 'Renamed', 'engine' : 'Fispur', 'branch' : 'main', 'anchor' : TW.fake_sha('head'),
+                   'games' : '300', 'time_control' : '8.0+0.08', 'poll_hours' : '12', 'notify' : 'off' }
+
+        # Invalid fields change nothing
+        self.assertEqual(ladder.edit_ladder(created, { **fields, 'games' : '1' }), ['Games must be a number of at least 2'])
+        created = Ladder.objects.get(id=created.id)
+        self.assertEqual((created.name, created.points.count()), ('Main', 1))
+
+        # Without keep_points, the points are discarded, but their Tests stay. The same anchor keeps its Bench.
+        with mock.patch.object(github, 'commit', side_effect=AssertionError('Github is not needed')):
+            answer = self.client.post('/ladder/%d/edit/' % (created.id), fields)
+        self.assertRedirects(answer, '/ladder/%d/' % (created.id), fetch_redirect_response=False)
+
+        created = Ladder.objects.get(id=created.id)
+        self.assertEqual((created.name, created.poll_hours, created.last_polled), ('Renamed', 12, None))
+        self.assertEqual((created.settings['games'], created.settings['time_control'], created.settings['notify']), ('300', '8.0+0.08', 'off'))
+        self.assertEqual((created.anchor_sha, created.anchor_bench), (TW.fake_sha('head'), 4242))
+        self.assertFalse(created.points.exists())
+        self.assertTrue(Test.objects.filter(id=first.test_id).exists())
+
+        # So the head is measured again, with the new fields
+        second = ladder.measure(created)
+        self.assertEqual((second.sha, second.test.max_games, second.test.dev_time_control), (TW.fake_sha('newer'), 300, '8.0+0.08'))
+
+        # With keep_points, they stay, and a new anchor makes them leave the line
+        self.client.post('/ladder/%d/edit/' % (created.id), { **fields, 'anchor' : TW.fake_sha('older'), 'anchor_bench' : '777', 'keep_points' : 'on' })
+        created = Ladder.objects.get(id=created.id)
+        self.assertEqual((created.anchor_sha, created.anchor_bench), (TW.fake_sha('older'), 777))
+        self.assertEqual([row['current'] for row in ladder.points(created)], [False])
+
+        # Another user cannot edit it
+        other = User.objects.create_user('other', password='x')
+        Profile.objects.create(user=other, enabled=True)
+        self.client.force_login(other)
+        self.client.post('/ladder/%d/edit/' % (created.id), fields)
+        self.assertEqual(Ladder.objects.get(id=created.id).points.count(), 1)
+
     def test_auto_stop_of_running_tunes(self):
 
         graph = { 'defaults' : {}, 'edges' : [], 'nodes' : { 'tune' : node('SPSA', dev='x', spsa_inputs='A, int, 10, 0, 100, 2, 0.002') } }

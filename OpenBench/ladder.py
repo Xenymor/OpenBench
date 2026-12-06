@@ -26,10 +26,15 @@
 #   >>> ladder, errors = create_ladder(user, fields)   # The anchor is the branch's head by default
 #   >>> measure(ladder)                                 # Tests the branch's head, if it is new
 #   >>> errors = set_anchor(ladder, 'abc1234', '')      # Another anchor, from now on
+#   >>> errors = edit_ladder(ladder, fields)            # New fields, the old points are discarded
 #
 # The anchor can be changed later. Points keep the anchor they were measured against, and only
 # those of the current anchor make up the line, since Elo against another anchor is not comparable.
 # The head of the branch is measured again against the new anchor right away.
+#
+# All fields of a Ladder can be edited, as on the form that created it. Its points were measured
+# with the old fields, so they are discarded, unless "Keep old points" is checked. Points that are
+# kept still follow the rule above: those against another anchor leave the line.
 #
 # A Ladder looks at its branch every poll_hours, from the WorkflowWatcher. Pushes that Github
 # announces, see OpenBench/automation.py, and MERGE Nodes ask it to look right away, through
@@ -102,14 +107,15 @@ def build_post(ladder, dev_sha):
         'info'          : '',
     }
 
-def create_ladder(user, fields):
+def parse_fields(fields):
 
-    # (Ladder, None), or (None, errors). fields are those of the form on /ladders/
+    # (values, errors) of the form on /ladders/, and of the edit form of a Ladder. An empty
+    # anchor is returned as such: a new Ladder takes the branch, an edited one keeps its anchor.
     errors = []
     name   = str(fields.get('name', '')).strip()
     engine = str(fields.get('engine', '')).strip()
     branch = str(fields.get('branch', '') or 'main').strip()
-    anchor = str(fields.get('anchor', '') or '').strip() or branch
+    anchor = str(fields.get('anchor', '') or '').strip()
     config = EngineConfig.objects.filter(name=engine).first()
     repo   = github.normalize_repo(fields.get('repo') or (config.source if config else ''))
 
@@ -135,22 +141,75 @@ def create_ladder(user, fields):
     if network and not Network.objects.filter(engine=engine, sha256=network).exists():
         errors.append('Unknown Network')
 
-    if errors:
-        return None, errors
-
-    try: commit, bench = resolve_anchor(engine, repo, anchor, fields.get('anchor_bench', ''), network)
-    except ValueError as error:
-        return None, [str(error)]
-
     settings = { field : str(fields.get(field, '') or '').strip() for field in SETTINGS }
     settings['games'] = str(games)
 
+    values = { 'name' : name, 'engine' : engine, 'repo' : repo, 'branch' : branch,
+               'anchor' : anchor, 'poll_hours' : poll_hours, 'settings' : settings }
+
+    return values, errors
+
+def create_ladder(user, fields):
+
+    # (Ladder, None), or (None, errors). fields are those of the form on /ladders/
+    values, errors = parse_fields(fields)
+    if errors:
+        return None, errors
+
+    anchor = values['anchor'] or values['branch']
+    try: commit, bench = resolve_anchor(values['engine'], values['repo'], anchor, fields.get('anchor_bench', ''), values['settings']['network'])
+    except ValueError as error:
+        return None, [str(error)]
+
     ladder = Ladder.objects.create(
-        name=name, author=user.username, engine=engine, repo=repo, branch=branch,
+        name=values['name'], author=user.username, engine=values['engine'], repo=values['repo'], branch=values['branch'],
         anchor_sha=commit['sha'], anchor_bench=bench, anchor_label=first_line(commit['message']),
-        settings=settings, poll_hours=poll_hours)
+        settings=values['settings'], poll_hours=values['poll_hours'])
 
     return ladder, None
+
+def edit_ladder(ladder, fields):
+
+    # Errors, or [] once the Ladder has the fields of its edit form. The old points were measured
+    # with the old fields, so they are discarded, unless keep_points is checked. Their Tests stay,
+    # as ordinary Tests. Either way, the head of the branch is looked at again right away.
+    values, errors = parse_fields(fields)
+    if errors:
+        return errors
+
+    anchor  = values['anchor'] or ladder.anchor_sha
+    network = values['settings']['network']
+    given   = str(fields.get('anchor_bench', '') or '').strip()
+
+    # The same anchor for the same build keeps its Bench, without asking Github
+    unchanged = (anchor == ladder.anchor_sha and values['engine'] == ladder.engine
+                 and values['repo'] == github.normalize_repo(ladder.repo) and network == (ladder.settings or {}).get('network', ''))
+
+    if unchanged and not given:
+        sha, bench, label = ladder.anchor_sha, ladder.anchor_bench, ladder.anchor_label
+
+    else:
+        try: commit, bench = resolve_anchor(values['engine'], values['repo'], anchor, given, network)
+        except ValueError as error:
+            return [str(error)]
+        sha, label = commit['sha'], first_line(commit['message'])
+
+    with transaction.atomic():
+
+        if not checked(fields.get('keep_points')):
+            ladder.points.all().delete()
+
+        ladder.name, ladder.engine, ladder.repo, ladder.branch = values['name'], values['engine'], values['repo'], values['branch']
+        ladder.anchor_sha, ladder.anchor_bench, ladder.anchor_label = sha, bench, label
+        ladder.settings, ladder.poll_hours = values['settings'], values['poll_hours']
+        ladder.last_polled = None # Measure the head with the new fields right away
+        ladder.save()
+
+    return []
+
+def checked(value):
+    # A checkbox of a form, or a boolean of the tests
+    return str(value or '').strip().lower() in ['on', 'true', '1', 'yes']
 
 def resolve_anchor(engine, repo, ref, given_bench, network):
 

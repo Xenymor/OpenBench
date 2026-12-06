@@ -23,7 +23,7 @@
 #   /api/github/push/           Github's webhook, see OpenBench/automation.py
 #   /ladders/                   List of all Ladders, and the form to create one
 #   /ladder/<id>/               The course of a Ladder
-#   /ladder/<id>/<action>/      POST: measure, anchor, toggle, delete
+#   /ladder/<id>/<action>/      POST: measure, anchor, edit, toggle, delete
 #   /changelog/                 Passed SPRTs over a span of time, ready to paste
 
 import datetime
@@ -104,7 +104,11 @@ def ladder_view(request, pk, action=None):
     target = '/ladder/%d/' % (item.id)
 
     if action is None:
-        data = { 'ladder' : item, 'points' : ladder.points(item), 'can_change' : can_change_ladder(request, item) }
+        # The edit form offers the enabled Engines, and the Ladder's own even if it was disabled
+        names = sorted(set(EngineConfig.objects.filter(enabled=True).values_list('name', flat=True)) | { item.engine })
+        data  = { 'ladder' : item, 'points' : ladder.points(item), 'can_change' : can_change_ladder(request, item),
+                  'engine_names' : names, 'books' : Book.objects.filter(enabled=True).order_by('name'),
+                  'networks' : Network.objects.order_by('engine', '-id') }
         return OpenBench.views.render(request, 'ladder.html', data)
 
     if request.method != 'POST':
@@ -128,6 +132,13 @@ def ladder_view(request, pk, action=None):
         if errors := ladder.set_anchor(item, request.POST.get('anchor', ''), request.POST.get('anchor_bench', '')):
             return OpenBench.views.redirect(request, target, error='\n'.join(errors))
         return OpenBench.views.redirect(request, target, status='The anchor is %s from now on' % (item.anchor_sha[:8]))
+
+    if action == 'edit':
+        kept = ladder.checked(request.POST.get('keep_points'))
+        if errors := ladder.edit_ladder(item, request.POST):
+            return OpenBench.views.redirect(request, target, error='\n'.join(errors))
+        return OpenBench.views.redirect(request, target, status='Saved Ladder %s, %s' % (
+            item.name, 'the old points were kept' if kept else 'the old points were discarded'))
 
     if action == 'toggle':
         item.enabled = not item.enabled
