@@ -83,17 +83,21 @@
 
             }, false);
 
+            // Prevent duplicate <form> submissions. Capturing, before the form's own handlers, a form
+            // that is already on its way is stopped. Bubbling, after them, a form is only marked once
+            // it really submits, so one whose onsubmit returned false, like a cancelled confirm(),
+            // stays usable.
             document.addEventListener('submit', event => {
-
-                // Prevent duplicate <form> submissions
-                const form = event.target;
-                if (form.dataset.submitting) {
+                if (event.target.dataset.submitting) {
                     event.preventDefault();
-                    return;
+                    event.stopPropagation();
                 }
-
-                form.dataset.submitting = true;
             }, true);
+
+            document.addEventListener('submit', event => {
+                if (!event.defaultPrevented)
+                    event.target.dataset.submitting = true;
+            });
 
             function toggle_sidebar() {
                 document.body.classList.toggle('sidebar-open')
