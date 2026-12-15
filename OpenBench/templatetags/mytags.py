@@ -67,6 +67,10 @@ def shortStatBlock(test):
     tri_line   = 'Games: %d W: %d L: %d D: %d' % test.as_nwld()
     penta_line = 'Ptnml(0-2): %d, %d, %d, %d, %d' % test.as_penta()
 
+    if test.test_mode in ('SPRT', 'GAMES'):
+        nlower, nelo, nupper = OpenBench.stats.NormalizedElo(test.results())
+        nelo_line = 'nElo: %0.2f +- %0.2f (95%%)' % (nelo, nupper - nelo)
+
     if test.test_mode == 'SPSA':
         spsa_run = test.spsa_run # Avoid extra database accesses
         statlines = [
@@ -77,12 +81,12 @@ def shortStatBlock(test):
     elif test.test_mode == 'SPRT':
         llr_line = 'LLR: %0.2f (%0.2f, %0.2f) [%0.2f, %0.2f]' % (
             test.currentllr, test.lowerllr, test.upperllr, test.elolower, test.eloupper)
-        statlines = [llr_line, tri_line, penta_line] if test.use_penta else [llr_line, tri_line]
+        statlines = [llr_line, nelo_line, tri_line, penta_line] if test.use_penta else [llr_line, nelo_line, tri_line]
 
     elif test.test_mode == 'GAMES':
         lower, elo, upper = OpenBench.stats.Elo(test.results())
         elo_line = 'Elo: %0.2f +- %0.2f (95%%) [N=%d]' % (elo, max(upper - elo, elo - lower), test.max_games)
-        statlines = [elo_line, tri_line, penta_line] if test.use_penta else [elo_line, tri_line]
+        statlines = [elo_line, nelo_line, tri_line, penta_line] if test.use_penta else [elo_line, nelo_line, tri_line]
 
     elif test.test_mode == 'DATAGEN':
         status_line = 'Generated %d/%d Games' % (test.games, test.max_games)

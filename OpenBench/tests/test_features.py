@@ -37,7 +37,7 @@ import OpenBench.stats
 import OpenBench.utils
 
 from OpenBench import error_watch, github, ladder, spsa_history
-from OpenBench.templatetags.mytags import longStatBlock
+from OpenBench.templatetags.mytags import longStatBlock, shortStatBlock
 from OpenBench.config import OPENBENCH_CONFIG
 from OpenBench.models import Book, Engine, EngineConfig, Ladder, LadderPoint, LogEvent, Machine, Profile, Result
 from OpenBench.models import ServerState, SPSASnapshot, Test, WorkflowNode
@@ -1715,3 +1715,9 @@ class NormalizedEloTests(SimpleTestCase):
         self.assertTrue(lines[0].startswith('Elo   | '))
         self.assertEqual(lines[1], 'nElo  | %0.2f +- %0.2f (95%%)' % (nelo, upper - nelo))
         self.assertGreater(nelo, 0)
+
+        # The short one shows it below the LLR
+        test.finished = True
+        lines = shortStatBlock(test).split('\n')
+        self.assertTrue(lines[0].startswith('LLR: '))
+        self.assertEqual(lines[1], 'nElo: %0.2f +- %0.2f (95%%)' % (nelo, upper - nelo))

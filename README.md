@@ -11,7 +11,22 @@ Documentation for OpenBench is available in the [Wiki](https://github.com/AndyGr
 
 ## Updating this server
 
-After pulling new changes, run these in the server's virtual environment (`source <venv>/bin/activate`), in this order:
+`Scripts/auto_update.sh` keeps the server up to date. When `origin/master` has new commits, it pulls them, installs `requirements.txt` if it changed, applies the migrations, collects the static files and then restarts the systemd service `openbench`. If a step fails, the old process keeps running and the next run tries the whole update again. Pulls are fast-forwards only, so local changes on the server, such as `OpenSite/settings.py`, are never overwritten: a commit that touches them makes the update fail until they are resolved.
+
+To run it every 10 minutes, as the user that owns this checkout:
+
+1. Allow that user to restart the service without a password, with `sudo visudo -f /etc/sudoers.d/openbench`, replacing `<user>` and using the path that `command -v systemctl` prints:
+   ```
+   <user> ALL=(root) NOPASSWD: /usr/bin/systemctl restart openbench
+   ```
+2. Add this line with `crontab -e`:
+   ```
+   */10 * * * * /path/to/OpenBench/Scripts/auto_update.sh >> $HOME/openbench-update.log 2>&1
+   ```
+
+The log only gets lines when there was something to do. The script uses the virtual environment in `.venv` of this checkout. `OPENBENCH_PYTHON` sets another Python, and `OPENBENCH_SERVICE`, `OPENBENCH_REMOTE` and `OPENBENCH_BRANCH` change the service, remote and branch, for example `*/10 * * * * OPENBENCH_PYTHON=/path/to/venv/bin/python /path/to/...`.
+
+To update by hand instead, run these in the server's virtual environment (`source <venv>/bin/activate`), in this order, and then restart the service:
 
 ```bash
 git pull
