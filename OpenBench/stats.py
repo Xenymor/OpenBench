@@ -21,10 +21,11 @@
 # The implementation for PentanomialSPRT is taken directly from Fishtest.
 # The implementation for TrinomialSPRT was derived directory from Fishtest.
 #
-# Only three functions should be used externally from this Module.
+# Only four functions should be used externally from this Module.
 # 1. llr = TrinomialSPRT([losses, draws, wins], elo0, elo1)
 # 2. llr = PentanomialSPRT([ll, ld, dd, dw, ww], elo0, elo1)
 # 3. lower, elo, upper = Elo((L, D, W) or (LL, LD, DD/WL, DW, WW))
+# 4. lower, nelo, upper = NormalizedElo((L, D, W) or (LL, LD, DD/WL, DW, WW))
 
 import math
 import scipy.stats
@@ -86,6 +87,30 @@ def Elo(results):
     mu_max = mu + scipy.stats.t.ppf(0.975, df) * math.sqrt(var) / math.sqrt(N)
 
     return logistic_elo(mu_min), logistic_elo(mu), logistic_elo(mu_max)
+
+def NormalizedElo(results):
+
+    ## Normalized Elo as Fishtest reports it, see the paper linked in PentanomialSPRT()
+
+    # Cannot compute elo without any games
+    if not (N := sum(results)) or N == 1:
+        return (0.00, 0.00, 0.00)
+
+    div = len(results) - 1 # Converts index to the points outcome
+    mu  = sum((f / div) * results[f] for f in range(len(results))) / N
+    var = sum(((f / div) - mu)**2 * results[f] for f in range(len(results))) / N
+    df  = N - 1 # Degrees of freedom
+
+    # Without any spread in the results there is no scale to normalize with
+    if var <= 0:
+        return (0.00, 0.00, 0.00)
+
+    # Each result is div / 2 games, so this is the deviation of the score per game
+    sigma = math.sqrt(var * div / 2)
+    scale = 800 / math.log(10) / sigma
+    error = scipy.stats.t.ppf(0.975, df) * math.sqrt(var) / math.sqrt(N)
+
+    return (mu - error - 0.5) * scale, (mu - 0.5) * scale, (mu + error - 0.5) * scale
 
 
 def bayeselo_to_proba(elo, draw_elo):

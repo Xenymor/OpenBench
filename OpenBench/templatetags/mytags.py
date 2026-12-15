@@ -116,9 +116,11 @@ def longStatBlock(test):
     type_text   = 'SPRT' if test.test_mode == 'SPRT' else 'Conf'
 
     lower, elo, upper = OpenBench.stats.Elo(test.results())
+    nlower, nelo, nupper = OpenBench.stats.NormalizedElo(test.results())
 
     lines = [
         'Elo   | %0.2f +- %0.2f (95%%)' % (elo, max(upper - elo, elo - lower)),
+        'nElo  | %0.2f +- %0.2f (95%%)' % (nelo, nupper - nelo),
         '%-5s | %s Threads=%d Hash=%dMB' % (type_text, timecontrol, threads, hashmb),
     ]
 

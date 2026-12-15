@@ -33,9 +33,11 @@ from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
 import OpenBench.eta
+import OpenBench.stats
 import OpenBench.utils
 
 from OpenBench import error_watch, github, ladder, spsa_history
+from OpenBench.templatetags.mytags import longStatBlock
 from OpenBench.config import OPENBENCH_CONFIG
 from OpenBench.models import Book, Engine, EngineConfig, Ladder, LadderPoint, LogEvent, Machine, Profile, Result
 from OpenBench.models import ServerState, SPSASnapshot, Test, WorkflowNode
@@ -1677,3 +1679,39 @@ class SprtSchedulingTests(TestCase):
         # A big machine on one SPRT uses up the share of all of them, so the fixed games are next
         self.machine(played.id, concurrency=32)
         self.assertEqual(self.select(self.machine()).id, games.id)
+
+
+class NormalizedEloTests(SimpleTestCase):
+
+    def test_even_results_are_zero(self):
+        lower, nelo, upper = OpenBench.stats.NormalizedElo((100, 600, 1200, 600, 100))
+        self.assertAlmostEqual(nelo, 0.0)
+        self.assertAlmostEqual(upper, -lower)
+        self.assertGreater(upper, 0)
+        self.assertEqual(OpenBench.stats.NormalizedElo((0, 0, 50, 0, 0)), (0.0, 0.0, 0.0))
+
+    def test_pairs_of_independent_games_match_single_games(self):
+
+        # Pairs of two independent games have the same normalized Elo as the games alone
+        l, d, w = 0.25, 0.40, 0.35
+        tri   = [round(x * 1000000) for x in (l, d, w)]
+        penta = [round(x * 1000000) for x in (l * l, 2 * l * d, d * d + 2 * w * l, 2 * d * w, w * w)]
+        self.assertAlmostEqual(OpenBench.stats.NormalizedElo(penta)[1], OpenBench.stats.NormalizedElo(tri)[1], places=2)
+
+        # Fishtest: nElo = (score - 0.5) / (standard deviation of a game) * 800 / ln(10)
+        score = w + d / 2
+        sigma = math.sqrt(w * (1 - score) ** 2 + d * (0.5 - score) ** 2 + l * score ** 2)
+        self.assertAlmostEqual(OpenBench.stats.NormalizedElo(tri)[1], (score - 0.5) / sigma * 800 / math.log(10), places=2)
+
+    def test_long_stat_block_shows_it(self):
+
+        test = Test(test_mode='SPRT', dev_options='Threads=1 Hash=16', dev_time_control='10.0+0.10',
+            use_penta=True, use_tri=False, LL=100, LD=600, DD=1200, DW=700, WW=150,
+            games=5500, wins=1600, losses=1400, draws=2500, currentllr=1.0, lowerllr=-2.94,
+            upperllr=2.94, elolower=0.0, eloupper=3.0)
+
+        lines = longStatBlock(test).split('\n')
+        lower, nelo, upper = OpenBench.stats.NormalizedElo(test.results())
+        self.assertTrue(lines[0].startswith('Elo   | '))
+        self.assertEqual(lines[1], 'nElo  | %0.2f +- %0.2f (95%%)' % (nelo, upper - nelo))
+        self.assertGreater(nelo, 0)
