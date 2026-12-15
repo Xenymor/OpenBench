@@ -23,11 +23,13 @@
 #
 # Refer to: https://github.com/AndyGrant/OpenBench/wiki/Workload-Assignment
 
+import datetime
 import math
 import random
 import re
 import sys
 
+import OpenBench.eta
 import OpenBench.utils
 
 from OpenBench.config import OPENBENCH_CONFIG
@@ -68,6 +70,18 @@ def select_workload(request, machine):
         for id, data in worker_dist.items():
             data['throughput'] = data['throughput'] / engine_freq[data['engine']]
 
+    # Step 3b: The pentanomial SPRTs share one entry, with their threads and throughputs summed.
+    # Machines play them one after the other, see choose_sprt(), but next to other workloads, like
+    # tunes, they keep the share that they would have had side by side
+    pool = [workload.id for workload in candidates if is_pooled(workload)]
+    if pool:
+        worker_dist[SPRT_POOL] = {
+            'threads'    : sum(worker_dist[id]['threads'   ] for id in pool),
+            'throughput' : sum(worker_dist[id]['throughput'] for id in pool),
+        }
+        for id in pool:
+            del worker_dist[id]
+
     # Step 4: Compute the Resource Ratios for each of the workloads, if we were assigned
     for id, data in worker_dist.items():
         data['ratio'] = (data['threads'] + machine.info['concurrency']) / data['throughput']
@@ -80,17 +94,55 @@ def select_workload(request, machine):
 
     # The candidates are already in memory, so the winner never needs a re-fetch
     by_id = { workload.id : workload for workload in candidates }
+    pick  = lambda id: choose_sprt([by_id[x] for x in pool], machine) if id == SPRT_POOL else by_id[id]
 
     # Step 6: Repeat the same machine, if we are still within +- 25% fairness
-    if machine.workload in worker_dist.keys():
-        this_ratio = worker_dist[machine.workload]['ratio']
+    current = SPRT_POOL if machine.workload in pool else machine.workload
+    if current in worker_dist.keys():
+        this_ratio = worker_dist[current]['ratio']
         if min_ratio / fair_ratio > 0.75 and this_ratio / fair_ratio < 1.25:
-            return by_id[machine.workload]
+            return pick(current)
 
     # Step 7: Pick a random test, amongst those who share the min_ratio, weighted by throughput
     choices = [id for id, data in worker_dist.items() if data['ratio'] == min_ratio]
     weights = [data['throughput'] for id, data in worker_dist.items() if data['ratio'] == min_ratio]
-    return by_id[random.choices(choices, weights=weights)[0]]
+    return pick(random.choices(choices, weights=weights)[0])
+
+# Key of the pentanomial SPRTs in the distribution of select_workload(). Ids are never negative
+SPRT_POOL = -1
+
+# A Machine keeps the binaries it built for this long, see cleanup_client() of the Client
+BUILD_CACHE = datetime.timedelta(days=1)
+
+def is_pooled(workload):
+    return workload.test_mode == 'SPRT' and workload.use_penta
+
+def choose_sprt(sprts, machine):
+
+    # The SPRT whose value per second is best, see OpenBench.eta.sprt_rank(). Every Machine piles
+    # onto the same one, until it is decided, or another one overtakes it. The engines this Machine
+    # played lately are still built, and need no compile. The Client names its binaries by the
+    # commit and the Network, so a new Network is a new build
+    if len(sprts) == 1:
+        return sprts[0]
+
+    from django.utils import timezone
+
+    since = timezone.now() - BUILD_CACHE
+    built = set()
+    for dev, dev_net, base, base_net in Result.objects.filter(machine=machine, updated__gte=since).values_list(
+            'test__dev__sha', 'test__dev_network', 'test__base__sha', 'test__base_network'):
+        built.update(((dev, dev_net), (base, base_net)))
+
+    prior = OpenBench.eta.elo_prior()
+    ranks = {}
+    for test in sprts:
+        unbuilt = len({ (test.dev.sha, test.dev_network), (test.base.sha, test.base_network) } - built)
+        rank    = OpenBench.eta.sprt_rank(test, prior, unbuilt)
+        ranks[test.id] = float('-inf') if rank is None else rank
+
+    # Ties, as between SPRTs that have not started, go to the oldest
+    return max(sprts, key=lambda test: (ranks[test.id], -test.id))
 
 def filter_valid_workloads(request, machine):
 

@@ -1568,3 +1568,112 @@ class SecondReviewTests(TestCase):
                 HTTP_X_HUB_SIGNATURE_256=signed(body), HTTP_X_GITHUB_EVENT='push', HTTP_X_GITHUB_DELIVERY='x')
         poll.assert_called_once_with('https://github.com/Xenymor/Fispur', 'release')
         self.assertEqual(PushEvent.objects.count(), 0)
+
+class SprtSchedulingTests(TestCase):
+
+    LOWER, UPPER = math.log(0.05 / 0.90), math.log(0.95 / 0.10) # alpha 0.10, beta 0.05
+
+    def setUp(self):
+        self.user  = User.objects.create_user('x', password='x')
+        self.base  = Engine.objects.create(name='main', source='', sha='b' * 40, bench=1)
+        self.prior = mock.patch.object(OpenBench.eta, 'elo_prior', lambda: (0.0, 3.0))
+        self.prior.start()
+        self.addCleanup(self.prior.stop)
+
+    def sprt(self, penta=(0, 0, 0, 0, 0), llr=0.0, tc='10.0+0.10', **fields):
+        dev = Engine.objects.create(name='dev', source='', sha='%040d' % (Engine.objects.count()), bench=1)
+        return Test.objects.create(**{ 'author' : 'x', 'book_name' : 'b', 'dev' : dev, 'base' : self.base,
+            'dev_engine' : 'Fispur', 'base_engine' : 'Fispur', 'dev_options' : 'Threads=1 Hash=8', 'base_options' : 'Threads=1 Hash=8',
+            'dev_time_control' : tc, 'base_time_control' : tc, 'approved' : True, 'throughput' : 1000,
+            'test_mode' : 'SPRT', 'elolower' : -2.0, 'eloupper' : 2.5, 'lowerllr' : self.LOWER, 'upperllr' : self.UPPER,
+            'currentllr' : llr, 'LL' : penta[0], 'LD' : penta[1], 'DD' : penta[2], 'DW' : penta[3], 'WW' : penta[4],
+            'games' : 2 * sum(penta), **fields })
+
+    def machine(self, workload=None, concurrency=8):
+        info = { 'concurrency' : concurrency, 'physical_cores' : concurrency, 'sockets' : 1, 'supported' : ['Fispur'], 'syzygy_max' : 6 }
+        return Machine.objects.create(user=self.user, secret='s', info=info, workload=workload or 0)
+
+    def select(self, machine):
+        from django.http import QueryDict
+        from OpenBench.workloads.get_workload import select_workload
+        return select_workload(SimpleNamespace(POST=QueryDict('')), machine)
+
+    def test_ranks(self):
+
+        rank  = OpenBench.eta.sprt_rank
+        good  = self.sprt((100, 600, 1200, 700, 150), llr=2.0)
+        even  = self.sprt((150, 650, 1200, 650, 150), llr=-0.3)
+        bad   = self.sprt((150, 700, 1200, 600, 100), llr=-1.5)
+        fresh = self.sprt()
+
+        self.assertGreater(rank(good), rank(fresh))
+        self.assertGreater(rank(fresh), rank(even))
+
+        # A result is worth something even as a fail: an SPRT that is about to fail goes before a
+        # new one, and one that heads down goes before one that may still take long either way
+        failing = self.sprt((150, 700, 1200, 600, 100), llr=-2.7)
+        self.assertGreater(rank(failing), rank(fresh))
+        self.assertGreater(rank(bad), rank(even))
+        with mock.patch.object(OpenBench.eta, 'RESULT_VALUE', 0.0):
+            self.assertLess(rank(failing), rank(fresh)) # Without, only its Elo counts, which is about none
+
+        # The same SPRT at a longer time control takes longer, and a missing build delays it
+        self.assertAlmostEqual(rank(self.sprt(tc='60.0+0.60')), rank(fresh) / 6)
+        self.assertLess(rank(fresh, unbuilt=1), rank(fresh))
+        self.assertLess(rank(bad, unbuilt=1), rank(bad)) # A loss is not made smaller by waiting for it
+
+        # Expected pairs: few for an SPRT close to its bound, none for a decided one
+        self.assertLess(OpenBench.eta.sprt_outlook(self.sprt((100, 600, 1200, 700, 150), llr=2.8))[1],
+                        OpenBench.eta.sprt_outlook(good)[1])
+        self.assertIsNone(OpenBench.eta.sprt_outlook(self.sprt(finished=True, passed=True)))
+        self.assertIsNone(OpenBench.eta.sprt_outlook(self.sprt(use_penta=False)))
+
+    def test_side_seconds(self):
+        self.assertAlmostEqual(OpenBench.eta.side_seconds('10.0+0.10'), 16.0)
+        self.assertAlmostEqual(OpenBench.eta.side_seconds('40/20.0+0.00'), 30.0)
+        self.assertAlmostEqual(OpenBench.eta.side_seconds('MT=500'), 30.0)
+        self.assertEqual(OpenBench.eta.side_seconds('N=25000'), OpenBench.eta.UNKNOWN_SECONDS)
+
+    def test_every_machine_plays_the_best_sprt(self):
+
+        self.sprt((150, 650, 1200, 650, 150), llr=-0.3)
+        good = self.sprt((100, 600, 1200, 700, 150), llr=2.0)
+        self.sprt()
+
+        for workload in [None, good.id]:
+            self.assertEqual(self.select(self.machine(workload)).id, good.id)
+
+        # A machine on another SPRT moves over as well
+        first = Test.objects.order_by('id').first()
+        self.assertEqual(self.select(self.machine(first.id)).id, good.id)
+
+    def test_built_engines_need_no_compile(self):
+
+        older, newer = self.sprt(), self.sprt()
+        machine      = self.machine()
+        self.assertEqual(self.select(machine).id, older.id) # Equal, so the oldest
+
+        # An earlier Test of the same commit, but with another Network, built another binary
+        played = self.sprt(dev=newer.dev, dev_network='OTHERNET', finished=True)
+        result = Result.objects.create(test=played, machine=machine)
+        self.assertEqual(self.select(machine).id, older.id)
+
+        Test.objects.filter(id=played.id).update(dev_network='')
+        self.assertEqual(self.select(machine).id, newer.id)
+
+        # Binaries are deleted after a day
+        Result.objects.filter(id=result.id).update(updated=timezone.now() - datetime.timedelta(days=2))
+        self.assertEqual(self.select(machine).id, older.id)
+
+    def test_sprts_share_machines_with_other_workloads_as_one(self):
+
+        played = self.sprt()
+        self.sprt()
+        games  = self.sprt(test_mode='GAMES', max_games=1000)
+
+        # Nobody plays: the SPRTs together have the most throughput left
+        self.assertEqual(self.select(self.machine()).test_mode, 'SPRT')
+
+        # A big machine on one SPRT uses up the share of all of them, so the fixed games are next
+        self.machine(played.id, concurrency=32)
+        self.assertEqual(self.select(self.machine()).id, games.id)
