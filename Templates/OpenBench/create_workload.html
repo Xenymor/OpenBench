@@ -8,6 +8,7 @@
     {{ engine_configs|json_script:"json-engines" }}
     {{ networks|json_script:"json-networks" }}
     {{ profile.repos|json_script:"json-repos" }}
+    {{ restore_form|json_script:"json-restore" }}
 
     <script src="{% static 'create_workload.js' %}?{{ static_version }}"></script>
     <script src="{% static 'default_text.js' %}?{{ static_version }}"></script>
@@ -16,7 +17,9 @@
         document.addEventListener(
             'DOMContentLoaded', function () {
                 setup_bench_autofill();
-                change_engine('{{ profile.engine }}', 'dev', '{{workload}}');
+                // A Profile without a default Engine has nothing to fill in, but the sent form still does
+                try { change_engine('{{ profile.engine }}', 'dev', '{{workload}}'); } catch (error) {}
+                restore_form(JSON.parse(document.getElementById('json-restore').textContent), '{{workload}}');
                 enforce_default_text('dev_repo', 'https://github.com/');
                 enforce_default_text('base_repo', 'https://github.com/');
             }, false

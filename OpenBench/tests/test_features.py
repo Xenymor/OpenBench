@@ -1721,3 +1721,32 @@ class NormalizedEloTests(SimpleTestCase):
         lines = shortStatBlock(test).split('\n')
         self.assertTrue(lines[0].startswith('LLR: '))
         self.assertEqual(lines[1], 'nElo: %0.2f +- %0.2f (95%%)' % (nelo, upper - nelo))
+
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+#                       REFUSED WORKLOADS KEEP THEIR FORM                     #
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+class RefusedFormTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user('Former', password='x')
+        Profile.objects.create(user=self.user, enabled=True, engine='Fispur')
+        EngineConfig.objects.create(name='Fispur', source='https://github.com/Xenymor/Fispur', nps=1000000)
+        self.client.force_login(self.user)
+
+    def test_refused_workload_fills_the_form_back_in(self):
+
+        sent = { 'dev_engine' : 'Fispur', 'dev_branch' : 'feature', 'test_bounds' : '[0, 3', 'info' : 'Some\nnotes' }
+
+        with mock.patch('OpenBench.workloads.create_workload.verify_workload', lambda request, kind: (['Bad bounds'], (None, None))):
+            answer = self.client.post('/test/new/', dict(sent, submit='Create Engine Test'))
+
+        self.assertEqual(answer.status_code, 302)
+        self.assertEqual(self.client.get('/test/new/').context['restore_form'], sent) # Neither the token nor the button
+        self.assertIsNone(self.client.get('/test/new/').context['restore_form'])      # Only once
+
+        # Another kind of Workload starts from its presets
+        with mock.patch('OpenBench.workloads.create_workload.verify_workload', lambda request, kind: (['Bad bounds'], (None, None))):
+            self.client.post('/test/new/', sent)
+
+        self.assertIsNone(self.client.get('/tune/new/').context['restore_form'])

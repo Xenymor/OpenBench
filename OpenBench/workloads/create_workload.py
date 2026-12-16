@@ -69,6 +69,9 @@ def create_workload(request, workload_type):
                 engine.name : OpenBench.model_utils.engine_config_to_dict(engine)
                 for engine in engines
             },
+
+            # What was sent before the Workload was refused, filled back in by create_workload.js
+            'restore_form' : restored_form(request, workload_type),
         }
 
         if workload_type == 'TEST':
@@ -105,6 +108,7 @@ def create_workload(request, workload_type):
 
     if errors != [] and errors != None:
         paths = { 'TEST' : '/test/new/', 'TUNE' : '/tune/new/', 'DATAGEN' : '/datagen/new/' }
+        remember_form(request, workload_type)
         return OpenBench.views.redirect(request, paths[workload_type], error='\n'.join(errors))
 
     finalize_workload(workload, request.user)
@@ -113,6 +117,20 @@ def create_workload(request, workload_type):
     warning = '\n'.join(describe_checks(workload.checks)) or None
 
     return OpenBench.views.redirect(request, '/index/', warning=warning)
+
+FORM_SESSION_KEY = 'workload_form'
+
+def remember_form(request, workload_type):
+
+    # A refused Workload sends the user back to the form, which would otherwise start over
+    fields = { key : value for key, value in request.POST.items() if key not in ('csrfmiddlewaretoken', 'submit') }
+    request.session[FORM_SESSION_KEY] = { 'type' : workload_type, 'fields' : fields }
+
+def restored_form(request, workload_type):
+
+    # Only once, and only for the same kind of form, so a later visit starts with the presets again
+    saved = request.session.pop(FORM_SESSION_KEY, None)
+    return saved['fields'] if saved and saved.get('type') == workload_type else None
 
 def finalize_workload(workload, user, check_base=False):
 

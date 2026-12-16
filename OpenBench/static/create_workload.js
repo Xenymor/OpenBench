@@ -239,6 +239,44 @@ function change_engine(engine, target, workload_type) {
     autofill_benches();
 }
 
+function restore_form(fields, workload_type) {
+
+    // Fills the form back in with what was sent, after the server refused the Workload
+    if (!fields)
+        return;
+
+    // The Engines first, since choosing one applies its presets and lists its Networks
+    if (Object.hasOwn(engines, fields.dev_engine || ''))
+        change_engine(fields.dev_engine, 'dev', workload_type);
+
+    if (Object.hasOwn(engines, fields.base_engine || '') && document.getElementById('base_engine'))
+        change_engine(fields.base_engine, 'base', workload_type);
+
+    for (const [name, value] of Object.entries(fields)) {
+
+        const element = document.getElementById(name);
+
+        if (!element || element.name !== name)
+            continue;
+
+        // A choice that no longer exists, like a deleted Network, keeps the preset's choice
+        if (element.tagName.toLowerCase() == 'select' && ![...element.options].some(opt => opt.value === value))
+            continue;
+
+        element.value = value;
+    }
+
+    // A Bench that came with its sha was autofilled, and may be autofilled again
+    for (const target of ['dev', 'base']) {
+        const bench = document.getElementById(target + '_bench');
+        const sha   = document.getElementById(target + '_bench_sha');
+        if (bench && sha && sha.value)
+            bench_autofill[target].filled = bench.value.trim();
+    }
+
+    check_same_bench();
+}
+
 // Bench autofill, see views.api_bench(). Lookups only start once the form is used, since a
 // lookup on every page view would spend Github's API requests on the preset's Base Branch.
 var bench_autofill = {
