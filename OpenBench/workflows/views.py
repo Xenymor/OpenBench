@@ -95,7 +95,7 @@ def render_editor(request, graph, name, edit):
         'networks'       : list(Network.objects.all().values()),
         'books'          : Book.objects.filter(enabled=True).order_by('name'),
         'engines'        : engines,
-        'engine_configs' : { engine.name : OpenBench.model_utils.engine_config_to_dict(engine) for engine in engines },
+        'engine_configs' : { engine.name : OpenBench.model_utils.engine_config_to_dict(engine, request.user.id) for engine in engines },
         'clone_graph'    : graph,
         'clone_name'     : name,
         'edit'           : edit,

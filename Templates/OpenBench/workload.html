@@ -33,6 +33,9 @@
         <div class="warning-message"><pre>{% for warning in warnings %}{{warning}}{% if not forloop.last %}<br>{% endif %}{% endfor %}</pre></div>
     {% endif %}
 
+    <!-- Config panel and actions share one non-wrapping row -->
+    <div class="workload-top">
+
     <div id="config" style="display: block; overflow-x: auto;">
         <table class="test-config left-align wrappable" style="table-layout: auto; width: 100%;">
 
@@ -71,6 +74,8 @@
             <tr><td class="td-label">Win ADJ.</td><td>{{workload.win_adj}}</td></tr>
             <tr><td class="td-label">Draw ADJ.</td><td>{{workload.draw_adj}}</td></tr>
             <tr><td class="td-label">Scaling</td><td>{{workload.scale_method}} {{workload.scale_nps}} NPS</td></tr>
+            <tr><td class="td-label">ISA Regex</td><td>{{workload.isa_regex}}</td></tr>
+            <tr><td class="td-label">μ-arch Regex</td><td>{{workload.uarch_regex}}</td></tr>
 
             {% if type == "TUNE" %}
                 <tr><td class="td-label">Alpha</td><td>{{workload.spsa_run.alpha}}</td></tr>
@@ -123,7 +128,7 @@
             <!-- Approve Button: For Admins, or Cross-approvers -->
             {% if not workload.approved and profile.approver and profile.user.username != workload.author %}
                 <a class="anchorbutton btn-blue" href="/{{type|lower}}/{{workload.id}}/APPROVE">Approve</a>
-            {% elif not workload.approved and request.user.is_superuser %}
+            {% elif not workload.approved and profile.superuser %}
                 <a class="anchorbutton btn-blue" href="/{{type|lower}}/{{workload.id}}/APPROVE">Approve</a>
             {% else %}
                 <a class="anchorbutton btn-disabled">Approve</a>
@@ -201,13 +206,20 @@
             </div>
         {% endif %}
 
+        <!-- Copies a per CPU / ISA / UARCH speed report, from /api/workload/{{workload.id}}/summary/ -->
+        {% if type == "TEST" or type == "DATAGEN" %}
+            <div class="anchor-container">
+                <a class="mt-1 anchorbutton btn-blue" onclick="copy_speed_report({{workload.id}})">Copy Speed Report</a>
+            </div>
+        {% endif %}
+
         <!-- Elo, (SPRT/LRR if SPRT, otherwise CONF), Games -->
         {% if type == "TEST" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
         {% elif type == "TUNE" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlockHTML}}</pre>
         {% elif type == "DATAGEN" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
         {% endif %}
 
         <!-- Forum to modify the Priority, Throughput, or (Tests only) Workload Size -->
@@ -264,6 +276,8 @@
                 </div>
             </div>
         </form>
+    </div>
+
     </div>
 
     <!-- SPSA Paramater Summary, for Tunes -->

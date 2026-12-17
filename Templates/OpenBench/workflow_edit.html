@@ -26,7 +26,7 @@
                 const preferred = '{{ profile.engine }}';
                 const selection = document.getElementById('dev_engine');
                 const engine    = preferred in engines ? preferred : selection.value;
-                if (engine) change_engine(engine, 'dev', 'TEST');
+                if (engine) { change_engine(engine, 'dev', 'TEST'); apply_first_preset(); }
 
                 enforce_default_text('dev_repo', 'https://github.com/');
                 enforce_default_text('base_repo', 'https://github.com/');

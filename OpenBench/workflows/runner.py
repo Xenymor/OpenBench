@@ -133,6 +133,10 @@ def build_post(graph, key, engines):
         post['spsa_inputs']  = str(config.get('spsa_inputs', '')).strip()
         post['scale_method'] = 'DEV' # The only Scale Method of a tune
 
+    # Workflows have no Machine settings of their own, unless their preset gave some
+    for field in ['isa_regex', 'uarch_regex']:
+        post[field] = post.get(field) or '.'
+
     return post
 
 def network_override(config, side, network):

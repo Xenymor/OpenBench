@@ -65,6 +65,10 @@
                         if (cell.textContent.split(/\s+/).length <= 2)
                             return;
 
+                        // Short enough to sit on one line, as wide as a sha (40 chars)
+                        if (cell.textContent.trim().length <= 40)
+                            return;
+
                         // Only display Threads=X Hash=X ...
                         const re_threads = cell.textContent.match(/Threads=\d+/)[0];
                         const re_hash    = cell.textContent.match(/Hash=\d+/)[0];
@@ -97,6 +101,15 @@
             document.addEventListener('submit', event => {
                 if (!event.defaultPrevented)
                     event.target.dataset.submitting = true;
+            });
+
+            // A page restored from the back/forward cache keeps its forms usable
+            window.addEventListener('pageshow', event => {
+                if (event.persisted) {
+                    document
+                        .querySelectorAll('form[data-submitting]')
+                        .forEach(form => delete form.dataset.submitting);
+                }
             });
 
             function toggle_sidebar() {

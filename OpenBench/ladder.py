@@ -50,6 +50,7 @@ from django.contrib.auth.models import User
 from django.db import transaction
 from django.utils import timezone
 
+import OpenBench.presets
 import OpenBench.stats
 
 from OpenBench import github
@@ -62,13 +63,14 @@ DEFAULT_GAMES = 2000
 SETTINGS = ['games', 'time_control', 'options', 'book_name', 'network', 'priority', 'throughput', 'notify']
 
 def default_preset(engine):
+    # The first global test preset, which the Test form opens with
     config = EngineConfig.objects.filter(name=engine).first()
-    return ((config.presets or {}).get('test_presets') or {}).get('default', {}) if config else {}
+    return OpenBench.presets.first_global_preset(config.presets, 'test_presets') if config else {}
 
 def build_post(ladder, dev_sha):
 
     # The POST of the Test form for the branch's head against the anchor. Empty settings
-    # use the default test preset of the engine, as the form would fill them in.
+    # use the first test preset of the engine, as the form would fill them in.
     preset   = default_preset(ladder.engine)
     settings = ladder.settings or {}
     config   = EngineConfig.objects.get(name=ladder.engine)
@@ -79,8 +81,8 @@ def build_post(ladder, dev_sha):
                 return str(value)
 
     book    = Book.objects.filter(enabled=True).order_by('name').values_list('name', flat=True).first() or 'NONE'
-    options = pick('options', 'both_options', 'dev_options', 'Threads=1 Hash=8')
-    control = pick('time_control', 'both_time_control', 'dev_time_control', '10.0+0.1')
+    options = pick('options', 'dev_options', 'Threads=1 Hash=8')
+    control = pick('time_control', 'dev_time_control', '10.0+0.1')
     network = str(settings.get('network', '') or '')
 
     return {
@@ -103,6 +105,8 @@ def build_post(ladder, dev_sha):
         'draw_adj'      : str(preset.get('draw_adj', 'movenumber=40 movecount=8 score=10')),
         'scale_method'  : 'BASE',
         'scale_nps'     : str(config.nps),
+        'isa_regex'     : str(preset.get('isa_regex') or '.'),
+        'uarch_regex'   : str(preset.get('uarch_regex') or '.'),
         'notify'        : pick('notify', 'all'),
         'info'          : '',
     }

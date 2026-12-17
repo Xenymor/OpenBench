@@ -18,8 +18,8 @@ function copy_text(text) {
 
 function copy_text_from_element(element_id, keep_url) {
 
-    var text = document.getElementById(element_id).innerHTML;
-    text = text.replace(/<br>/g, "\n");
+    // innerText, so the span markup used for colouring is not copied
+    var text = document.getElementById(element_id).innerText;
 
     if (keep_url)
         text += "\n" + window.location.href;
@@ -39,6 +39,9 @@ function populate_results(results) {
 
         // Highlight active rows
         if (result.active) tr.classList.add('active-highlight');
+
+        // Highlight machines that lost games on time, or crashed
+        if (result.timeloss > 0 || result.crashes > 0) tr.classList.add('result-bad');
 
         // Collapse the trinomial won/lost/drawn into the pentanomial tuple and
         // its pair count, mirroring the aggregate summary tables above
@@ -164,14 +167,88 @@ async function fetch_summary(workload_id) {
             const table = document.createElement('table');
             table.className = 'stripes wrappable summary-table';
 
-            append_summary_section(table, 'User', data.summary.user);
-            append_summary_section(table, 'CPU',  data.summary.cpu_name, format_cpu_name);
-            append_summary_section(table, 'ISA',  data.summary.isa_name);
+            append_summary_section(table, 'User',      data.summary.user);
+            append_summary_section(table, 'CPU',       data.summary.cpu_name, format_cpu_name);
+            append_summary_section(table, 'ISA',       data.summary.isa_name);
+            append_summary_section(table, 'Microarch', data.summary.uarch_name);
 
             container.appendChild(table);
         })
 }
 
+
+function format_speed_count(value) {
+    // Human readable node counts
+    if (value >= 1e12) return (value / 1e12).toFixed(2) + 'T';
+    if (value >= 1e9)  return (value / 1e9).toFixed(2)  + 'G';
+    if (value >= 1e6)  return (value / 1e6).toFixed(2)  + 'M';
+    return String(value);
+}
+
+function format_speed_ratio(dev_nps, base_nps) {
+    if (!dev_nps || !base_nps) return 'N/A';
+    const pct = 100.0 * (dev_nps / base_nps - 1.0);
+    return (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+}
+
+function build_speed_report(summary) {
+
+    const headers = ['Name', 'Dev Nodes', 'Base Nodes', 'Dev KNPS', 'Base KNPS', 'Speed'];
+
+    const sections = [
+        ['CPU',       summary.cpu_name, format_cpu_name],
+        ['ISA',       summary.isa_name, null],
+        ['Microarch', summary.uarch_name, null],
+    ];
+
+    // Build every row as text first, so column widths can be shared by all sections
+    const built = sections.map(([label, rows, formatter]) => {
+        const lines = rows
+            .filter(row => row.dev_time > 0 && row.base_time > 0)
+            .map(row => [
+                formatter ? formatter(row.key) : row.key,
+                format_speed_count(row.dev_nodes),
+                format_speed_count(row.base_nodes),
+                (row.dev_nps  / 1000.0).toFixed(1),
+                (row.base_nps / 1000.0).toFixed(1),
+                format_speed_ratio(row.dev_nps,  row.base_nps),
+            ]);
+        return [label, lines];
+    }).filter(([label, lines]) => lines.length > 0);
+
+    if (built.length === 0)
+        return null;
+
+    const widths = headers.map(h => h.length);
+    built.forEach(([label, lines]) => lines.forEach(line =>
+        line.forEach((cell, i) => widths[i] = Math.max(widths[i], cell.length))));
+
+    // Name is left aligned, everything else is right aligned
+    const pad = (cell, i) => i === 0 ? cell.padEnd(widths[i]) : cell.padStart(widths[i]);
+    const format_line = (cells) => cells.map(pad).join('  ').trimEnd();
+
+    const out = [];
+    built.forEach(([label, lines], index) => {
+        const title = headers.slice();
+        title[0] = label;
+        if (index > 0) out.push('');
+        out.push(format_line(title));
+        out.push('-'.repeat(format_line(title).length));
+        lines.forEach(line => out.push(format_line(line)));
+    });
+
+    return out.join('\n');
+}
+
+async function copy_speed_report(workload_id) {
+    const resp = await fetch(`/api/workload/${workload_id}/summary/`);
+    const data = await resp.json();
+
+    const report = build_speed_report(data.summary);
+    if (!report) return copy_text('No speed data is available for this workload');
+
+    copy_text(report);
+}
 
 async function copy_spsa_inputs(workload_id) {
     const resp = await fetch(`/api/spsa/${workload_id}/inputs/`)

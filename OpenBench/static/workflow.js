@@ -140,7 +140,7 @@ const WF_PRESET_HELP =
     'Its Options also apply to engines that are references. Pick it again to reload a changed preset.';
 
 // Preset fields a Node never takes over, as PRESET_EXCLUDED in graph.py: the Node picks its engines itself
-const WF_PRESET_SKIP = /^(?:(?:dev|base)_(?:engine|repo|network|branch|bench|name)|test_mode|test_max_games|notify)$/;
+const WF_PRESET_SKIP = /^(?:(?:dev|base)_(?:engine|repo|network|branch|bench|name)|test_mode|test_max_games|notify|index|owner)$/;
 
 // Copied Nodes are kept in the browser, so that they can be pasted into another Workflow's editor
 const WF_CLIPBOARD = 'openbench-workflow-clipboard';
@@ -808,34 +808,29 @@ function wf_pinned_text(key) {
 }
 
 function wf_presets(kind, engine) {
-    // Presets of an engine for a kind of Node, as create_preset_buttons() lists them
-    const presets = ((typeof engines != 'undefined' && engines[engine]) || {})[kind == 'SPSA' ? 'tune_presets' : 'test_presets'] || {};
-    return Object.fromEntries(Object.entries(presets).filter(([name]) => name != 'default'));
+    // Presets of an engine for a kind of Node, the global ones and the User's own, as render_presets() lists them
+    return ((typeof engines != 'undefined' && engines[engine]) || {})[kind == 'SPSA' ? 'tune_presets' : 'test_presets'] || {};
 }
 
 function wf_preset_values(kind, name) {
 
-    // Only the preset's own fields, since the defaults hold those of 'default' already,
-    // with both_ given to each engine of the Node, as apply_preset() does in the Test form
+    // The preset's fields, as apply_preset() sets them in the Test form, but never those
+    // that pick the engines, and for an SPSA never those of the Base
     const dev    = wf_default_value('dev_engine');
     const base   = wf_default_value('base_engine');
     const preset = wf_presets(kind, dev)[name] || {};
-    const sides  = kind == 'SPSA' ? ['dev'] : ['dev', 'base'];
     const values = {};
 
-    for (const [field, value] of Object.entries(preset)) {
-        const targets = field.startsWith('both_') ? sides.map(side => side + field.slice(4)) : [field];
-        for (const target of targets)
-            if (!WF_PRESET_SKIP.test(target) && !(kind == 'SPSA' && target.startsWith('base_')))
-                values[target] = String(value);
-    }
+    for (const [field, value] of Object.entries(preset))
+        if (!WF_PRESET_SKIP.test(field) && !(kind == 'SPSA' && field.startsWith('base_')))
+            values[field] = String(value);
 
     // Against another engine, its own preset gives the Base Options, but with the Threads and
     // Hash of the Dev, as retain_specific_options() does. Without one, the defaults stay.
     if (kind == 'SPRT' && base && base != dev) {
 
         const other   = wf_presets(kind, base)[name];
-        const options = other && (other.base_options || other.both_options);
+        const options = other && other.base_options;
         delete values.base_options;
 
         if (options) {

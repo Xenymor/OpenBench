@@ -35,15 +35,19 @@ import math
 from django.db import transaction
 
 import OpenBench.model_utils
+import OpenBench.presets
 import OpenBench.spsa_utils
 import OpenBench.utils
 import OpenBench.views
+
+import Client.isa_detector
+import Client.uarch_detector
 
 from OpenBench.config import OPENBENCH_CONFIG
 from OpenBench.models import *
 from OpenBench.workflows import notifications
 from OpenBench.workloads.checks import run_checks, describe as describe_checks
-from OpenBench.workloads.verify_workload import verify_workload
+from OpenBench.workloads.verify_workload import verify_workload, determine_info
 
 def create_workload(request, workload_type):
 
@@ -57,16 +61,24 @@ def create_workload(request, workload_type):
 
     if request.method == 'GET':
 
-        engines = EngineConfig.objects.filter(enabled=True).order_by('name')
+        engines    = EngineConfig.objects.filter(enabled=True).order_by('name')
+        is_manager = OpenBench.views.has_manage_permissions(request)
 
         data = {
             'networks' : list(Network.objects.all().values()),
             'books'    : Book.objects.filter(enabled=True).order_by('name'),
             'engines'  : engines,
 
+            # Every ISA and Microarch a Client can report, for the regex selectors
+            'isa_names'   : Client.isa_detector.ISA_NAMES,
+            'uarch_names' : Client.uarch_detector.UARCH_NAMES,
+
             # The presets, nps and source are all applied by create_workload.js
             'engine_configs' : {
-                engine.name : OpenBench.model_utils.engine_config_to_dict(engine)
+                engine.name : {
+                    **OpenBench.model_utils.engine_config_to_dict(engine, request.user.id),
+                    'can_edit_global' : OpenBench.presets.can_edit_global(engine, request.user, is_manager),
+                }
                 for engine in engines
             },
 
@@ -166,7 +178,7 @@ def create_new_test(request):
     test.author            = request.user.username
     test.book_name         = request.POST['book_name']
     test.upload_pgns       = request.POST['upload_pgns']
-    test.info              = dev_info[4]
+    test.info              = determine_info(request, dev_info[4])
 
     test.dev               = Engine.objects.create(name=dev_info[1], source=dev_info[0], sha=dev_info[2], bench=dev_info[3])
     test.dev_repo          = request.POST['dev_repo']
@@ -193,6 +205,9 @@ def create_new_test(request):
 
     test.scale_method      = request.POST['scale_method']
     test.scale_nps         = int(request.POST['scale_nps'])
+
+    test.isa_regex         = request.POST['isa_regex']
+    test.uarch_regex       = request.POST['uarch_regex']
 
     test.test_mode         = request.POST['test_mode']
     test.notify            = notifications.test_level(request.POST.get('notify')) # Workflows send 'off'
@@ -255,6 +270,9 @@ def create_new_tune(request):
 
     test.scale_method     = request.POST['scale_method']
     test.scale_nps        = int(request.POST['scale_nps'])
+
+    test.isa_regex        = request.POST['isa_regex']
+    test.uarch_regex      = request.POST['uarch_regex']
 
     test.test_mode        = 'SPSA'
     test.notify           = notifications.test_level(request.POST.get('notify')) # Workflows send 'off'
@@ -324,6 +342,9 @@ def create_new_datagen(request):
 
     test.scale_method      = request.POST['scale_method']
     test.scale_nps         = int(request.POST['scale_nps'])
+
+    test.isa_regex         = request.POST['isa_regex']
+    test.uarch_regex       = request.POST['uarch_regex']
 
     test.test_mode         = 'DATAGEN'
 
