@@ -222,7 +222,7 @@
             <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
         {% endif %}
 
-        <!-- Forum to modify the Priority, Throughput, or (Tests only) Workload Size -->
+        <!-- Form to modify the Info, Priority, Throughput, Benches, or (Tests only) Workload Size -->
         <form method="POST" action="/{{type|lower}}/{{workload.id}}/MODIFY/">
             {% csrf_token %}
             <div class="form">
@@ -264,6 +264,19 @@
                         <div class="row workflow-edit">
                             <label for="workload_size">Workload Size</label>
                             <input value="{{workload.workload_size}}" id="workload_size" name="workload_size">
+                        </div>
+                    {% endif %}
+
+                    <!-- Changes the Bench the workers expect from now on. A Tune's Engine is both Dev and Base -->
+                    <div class="row workflow-edit">
+                        <label for="dev_bench">{{dev_text}} Bench</label>
+                        <input value="{{workload.dev.bench}}" id="dev_bench" name="dev_bench">
+                    </div>
+
+                    {% if type == "TEST" or type == "DATAGEN" %}
+                        <div class="row workflow-edit">
+                            <label for="base_bench">Base Bench</label>
+                            <input value="{{workload.base.bench}}" id="base_bench" name="base_bench">
                         </div>
                     {% endif %}
 

@@ -28,6 +28,8 @@ from django.test import TestCase
 
 import OpenBench.views # Before the workload modules, which only import cleanly once it is loaded
 
+import OpenBench.utils
+
 from OpenBench.models import Engine, EngineConfig, LogEvent, Network, Profile, Test
 from OpenBench.workloads import verify_workload
 
@@ -350,3 +352,74 @@ class NetworkBenchTests(TestCase):
         Test.objects.filter(id=test.id).update(games=100)
         self.assertEqual(self.collect('dev', 'OTHERNET'), (2222, []))
         self.assertEqual(self.collect('dev', 'DEFAULT1'), (3333, []))
+
+class ModifyBenchTests(TestCase):
+
+    # Changing the Benches of an existing Workload, on its page
+
+    setUp       = BenchCarryOverTests.setUp
+    workload    = BenchCarryOverTests.workload
+    wrong_bench = BenchCarryOverTests.wrong_bench
+
+    def modify(self, test, **fields):
+        self.client.login(username='Xenymor', password='x')
+        return self.client.post('/%s/%d/MODIFY/' % ('tune' if test.test_mode == 'SPSA' else 'test', test.id),
+                                dict({ 'priority' : '0', 'throughput' : '1000' }, **fields))
+
+    def test_modify_changes_both_benches(self):
+
+        test = self.workload(1234, base_bench=1000)
+        self.wrong_bench(test, 'dev', 2222)
+        self.modify(test, dev_bench='2,222', base_bench='1000', priority='5')
+
+        test = Test.objects.get(id=test.id)
+        self.assertEqual((test.dev.bench, test.base.bench, test.priority), (2222, 1000, 5))
+        self.assertTrue(LogEvent.objects.filter(test_id=test.id, summary='Dev Bench 1234 -> 2222').exists())
+
+        # The report of the Bench it now expects is stale, so there is nothing left to REBENCH
+        self.assertEqual(OpenBench.utils.measured_benches(test, ['dev', 'base']), {})
+
+        # The form on the Test's page offers the new Benches. Its stat block needs real options
+        Test.objects.filter(id=test.id).update(dev_options='Threads=1 Hash=8', base_options='Threads=1 Hash=8',
+                                               dev_time_control='10.0+0.1', base_time_control='10.0+0.1')
+        page = self.client.get('/test/%d/' % (test.id)).content.decode()
+        self.assertIn('id="dev_bench" name="dev_bench" value="2222"', page)
+        self.assertIn('id="base_bench" name="base_bench" value="1000"', page)
+
+    def test_modify_without_benches_keeps_them(self):
+
+        test = self.workload(1234, base_bench=1000)
+        self.modify(test, priority='3', dev_bench='', base_bench='  ')
+
+        test = Test.objects.get(id=test.id)
+        self.assertEqual((test.dev.bench, test.base.bench, test.priority), (1234, 1000, 3))
+        self.assertFalse(LogEvent.objects.filter(test_id=test.id).exclude(summary='MODIFY').exists())
+
+    def test_modify_refuses_a_malformed_bench(self):
+
+        # Nothing of the form is kept, not even the fields that were fine
+        test = self.workload(1234, base_bench=1000)
+
+        for bench in ['abc', '0', '-5', '99999999999']:
+            self.modify(test, dev_bench='4321', base_bench=bench, priority='7')
+            self.assertEqual(self.client.session.get('error_message'), 'Base Bench must be a positive number')
+
+            test = Test.objects.get(id=test.id)
+            self.assertEqual((test.dev.bench, test.base.bench, test.priority), (1234, 1000, 0))
+            self.assertFalse(LogEvent.objects.filter(test_id=test.id).exists())
+
+    def test_modify_changes_only_the_own_engines(self):
+
+        # Another Workload of the same commit keeps its Bench
+        test  = self.workload(1234)
+        other = self.workload(1234)
+        self.modify(test, dev_bench='5555')
+        self.assertEqual((Test.objects.get(id=test.id).dev.bench, Test.objects.get(id=other.id).dev.bench), (5555, 1234))
+
+    def test_modify_a_tune_changes_its_one_engine(self):
+
+        test = self.workload(1234, tune=True)
+        self.modify(test, dev_bench='4321', base_bench='9999')
+
+        test = Test.objects.get(id=test.id)
+        self.assertEqual((test.dev.bench, test.base.bench), (4321, 4321))

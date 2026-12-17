@@ -32,6 +32,7 @@ import OpenBench.utils
 import OpenBench.views
 
 from OpenBench.models import *
+from OpenBench.workloads.verify_workload import parse_bench
 
 def modify_workload(request, id, action=None):
 
@@ -189,4 +190,33 @@ def tweak_workload(request, profile, workload):
     if 'notes' in request.POST:
         workload.notes = request.POST['notes'][:20000]
 
-    return 'Workload was Modified!'
+    changes = modify_benches(request, workload)
+    return 'Workload was Modified!' + (' (%s)' % (changes) if changes else '')
+
+def modify_benches(request, workload):
+
+    # Corrects the Benches the workers expect from now on. Each Workload has Engines of its
+    # own, so this changes no other Workload. Reports of a wrong Bench that now matches are
+    # stale from here on, see utils.measured_benches(). Returns the changes, if any.
+    changes = []
+
+    for side in OpenBench.utils.workload_sides(workload):
+
+        field = '%s_bench' % (side)
+        if not request.POST.get(field, '').strip():
+            continue
+
+        # Unlike the other fields, a malformed Bench is refused, rather than silently kept
+        if not (bench := parse_bench(request.POST[field])):
+            raise WorkloadActionError('%s Bench must be a positive number' % (side.title()))
+
+        engine = getattr(workload, side)
+        if bench != engine.bench:
+            changes.append('%s Bench %d -> %d' % (side.title(), engine.bench, bench))
+            engine.bench = bench
+            engine.save(update_fields=['bench'])
+
+    if changes:
+        LogEvent.objects.create(author=request.user.username, summary=', '.join(changes)[:128], log_file='', test_id=workload.id)
+
+    return ', '.join(changes)
